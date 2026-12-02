@@ -38,17 +38,11 @@ jobs:
           test -f backend/app.py
           echo "Required DormHelper files are present"
 
-      - name: Lint frontend Dockerfile with Hadolint
-        uses: hadolint/hadolint-action@v3.1.0.0
-        with:
-          dockerfile: frontend/Dockerfile
-          failure-threshold: warning
-
-      - name: Lint backend Dockerfile with Hadolint
-        uses: hadolint/hadolint-action@v3.1.0.0
-        with:
-          dockerfile: backend/Dockerfile
-          failure-threshold: warning
+      - name: Lint Dockerfiles with Hadolint
+        shell: bash
+        run: |
+          docker run --rm -i hadolint/hadolint < frontend/Dockerfile
+          docker run --rm -i hadolint/hadolint < backend/Dockerfile
 
   test:
     name: Run Tests & Verify Builds
@@ -89,7 +83,7 @@ jobs:
               if ticket.get("priority") not in VALID_PRIORITIES:
                   errors.append("Invalid priority")
               if not ticket.get("desc") or len(str(ticket["desc"]).strip()) < 5:
-                  errors.append("Description too short")
+                  errors.append("Description is too short")
               return errors
 
           def can_transition(current: str, target: str) -> bool:
@@ -121,7 +115,7 @@ jobs:
                   }
                   errs = validate_ticket(ticket)
                   self.assertIn("Room is required", errs)
-                  self.assertIn("Description too short", errs)
+                  self.assertIn("Description is too short", errs)
 
               def test_invalid_category_and_priority(self):
                   ticket = {
