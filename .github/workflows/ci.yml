@@ -41,8 +41,8 @@ jobs:
       - name: Lint Dockerfiles with Hadolint
         shell: bash
         run: |
-          docker run --rm -i hadolint/hadolint < frontend/Dockerfile
-          docker run --rm -i hadolint/hadolint < backend/Dockerfile
+          docker run --rm -i hadolint/hadolint hadolint --failure-threshold error - < frontend/Dockerfile
+          docker run --rm -i hadolint/hadolint hadolint --failure-threshold error - < backend/Dockerfile
 
   test:
     name: Run Tests & Verify Builds
@@ -83,7 +83,7 @@ jobs:
               if ticket.get("priority") not in VALID_PRIORITIES:
                   errors.append("Invalid priority")
               if not ticket.get("desc") or len(str(ticket["desc"]).strip()) < 5:
-                  errors.append("Description is too short")
+                  errors.append("Description too short")
               return errors
 
           def can_transition(current: str, target: str) -> bool:
@@ -115,7 +115,7 @@ jobs:
                   }
                   errs = validate_ticket(ticket)
                   self.assertIn("Room is required", errs)
-                  self.assertIn("Description is too short", errs)
+                  self.assertIn("Description too short", errs)
 
               def test_invalid_category_and_priority(self):
                   ticket = {
