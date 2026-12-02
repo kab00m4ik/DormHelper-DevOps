@@ -260,3 +260,35 @@ flowchart TB
 ## 4. Оновлення архітектурної документації (ADR)
 
 Додано запис [ADR-0003: Вибір Alpine-образів, non-root користувачів та ізольованих мереж у Docker Compose](docs/adr/adr_0003.md).
+
+# Лабораторна робота №3: Безперервна інтеграція (CI) та контроль якості коду
+
+Мета: автоматизувати перевірку якості й безпеки коду (Quality Gates), налаштувати CI-конвеєр у GitHub Actions та організувати публікацію незмінних Docker-образів системи **DormHelper** у реєстр контейнерів GHCR[cite: 1, 13, 14, 15].
+
+## Стратегія розгалуження та захист main
+
+- Модель: GitHub Flow — основна гілка `main` завжди залишається стабільною, а всі зміни виконуються у короткоживучих гілках (`feat/*`, `fix/*`, `docs/*`, патч-гілках) і вливаються через Pull Request[cite: 12, 15].
+- **Branch Protection Rules для `main`:**
+  - Зміни до `main` вносяться через Pull Request із проходженням обов'язкових перевірок[cite: 12, 13, 14].
+  - Обов'язкове успішне проходження всіх 5 перевірок CI (*Status Checks*): `Lint Code & Dockerfiles`, `Run Tests & Verify Builds`, `Security Scan (Dependencies & Configs)`, `Build, Scan & Push (backend)`, `Build, Scan & Push (frontend)`[cite: 8, 11].
+
+## Структура CI-пайплайну (`.github/workflows/ci.yml`)
+
+| Етап (Stage) | Джоба (Job) | Інструменти та перевірки | Принцип Fail Fast |
+| :--- | :--- | :--- | :--- |
+| 1. Linting | Lint Code & Dockerfiles | Перевірка наявності ключових файлів проєкту, Hadolint (`hadolint/hadolint` із `--failure-threshold error` для `frontend/Dockerfile` та `backend/Dockerfile`) | Помилка структури або критична помилка `Dockerfile` зупиняє конвеєр |
+| 2. Testing | Run Tests & Verify Builds | Модульні тести `unittest` (валідація заявок та переходів статусів), перевірка `frontend/index.html` | Падіння будь-якого тесту блокує збірку образів |
+| 3. DevSecOps (SCA) | Security Scan (Dependencies & Configs) | Trivy (`aquasecurity/trivy-action`, `fs`-сканування репозиторію за рівнями `CRITICAL,HIGH`) | Наявність вразливостей `CRITICAL` або `HIGH` завершує етап з помилкою |
+| 4. Build & Package | Build, Scan & Push (backend / frontend) | Docker Buildx, локальний тег `ci-scan`, сканування зібраного образу через Trivy (`CRITICAL`, `ignore-unfixed: true`), тегування `sha-<GIT_SHA>` / SemVer, публікація в GHCR | Сканування виконується до пушу, а публікація в GHCR — на подію `push` (`main` / теги `v*.*.*`)[cite: 7, 8, 13, 14, 15] |
+
+## Артефакти та документація
+
+- Реєстр контейнерів (GHCR):
+  - `ghcr.io/kab00m4ik/dormhelper-backend:sha-<7-символів-коміту>`[cite: 7, 14, 15]
+  - `ghcr.io/kab00m4ik/dormhelper-frontend:sha-<7-символів-коміту>`[cite: 7, 14, 15]
+- Локальна перевірка середовища та образів:
+  ```bash
+  docker compose config
+  docker compose up -d --build
+
+  - Архітектурне рішення: [ADR-0004: CI/CD Pipeline, DevSecOps Scanning, and GHCR Publishing for DormHelper](docs/adr/adr_0004.md)
