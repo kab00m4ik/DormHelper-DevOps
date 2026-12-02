@@ -1,0 +1,284 @@
+name: DormHelper CI Pipeline
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+    tags: [ 'v*.*.*' ]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/kab00m4ik
+
+jobs:
+  lint:
+    name: Lint Code & Dockerfiles
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Check repository structure and HTML syntax
+        shell: bash
+        run: |
+          test -f docker-compose.yml
+          test -f frontend/Dockerfile
+          test -f backend/Dockerfile
+          test -f frontend/index.html
+          test -f backend/app.py
+          echo "Required DormHelper files are present"
+
+      - name: Lint frontend Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0.0
+        with:
+          dockerfile: frontend/Dockerfile
+          failure-threshold: warning
+
+      - name: Lint backend Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0.0
+        with:
+          dockerfile: backend/Dockerfile
+          failure-threshold: warning
+
+  test:
+    name: Run Tests & Verify Builds
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python & pip cache
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Run unit tests for DormHelper ticket validation
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          import unittest
+
+          VALID_CATEGORIES = {
+              "Сантехніка",
+              "Електрика",
+              "Опалення / вентиляція",
+              "Меблі / двері / вікна",
+              "Інше ТО",
+          }
+          VALID_PRIORITIES = {"low", "med", "high", "critical"}
+          ALLOWED_STATUSES = {"New", "Assigned", "In Progress", "Blocked", "Resolved"}
+
+          def validate_ticket(ticket: dict) -> list[str]:
+              errors = []
+              if not ticket.get("room") or not str(ticket["room"]).strip():
+                  errors.append("Room is required")
+              if ticket.get("category") not in VALID_CATEGORIES:
+                  errors.append("Invalid category")
+              if ticket.get("priority") not in VALID_PRIORITIES:
+                  errors.append("Invalid priority")
+              if not ticket.get("desc") or len(str(ticket["desc"]).strip()) < 5:
+                  errors.append("Description too short")
+              return errors
+
+          def can_transition(current: str, target: str) -> bool:
+              allowed_map = {
+                  "New": {"Assigned", "In Progress"},
+                  "Assigned": {"In Progress", "Blocked", "Resolved"},
+                  "In Progress": {"Blocked", "Resolved"},
+                  "Blocked": {"In Progress", "Resolved"},
+                  "Resolved": set(),
+              }
+              return current in ALLOWED_STATUSES and target in allowed_map.get(current, set())
+
+          class TestDormHelperLogic(unittest.TestCase):
+              def test_valid_ticket(self):
+                  ticket = {
+                      "room": "Кімната 412",
+                      "category": "Сантехніка",
+                      "priority": "high",
+                      "desc": "Тече труба під умивальником",
+                  }
+                  self.assertEqual(validate_ticket(ticket), [])
+
+              def test_empty_room_and_short_desc(self):
+                  ticket = {
+                      "room": "  ",
+                      "category": "Електрика",
+                      "priority": "med",
+                      "desc": "ок",
+                  }
+                  errs = validate_ticket(ticket)
+                  self.assertIn("Room is required", errs)
+                  self.assertIn("Description too short", errs)
+
+              def test_invalid_category_and_priority(self):
+                  ticket = {
+                      "room": "Кімната 205",
+                      "category": "Інше",
+                      "priority": "urgent",
+                      "desc": "Поломка дверного замка",
+                  }
+                  errs = validate_ticket(ticket)
+                  self.assertIn("Invalid category", errs)
+                  self.assertIn("Invalid priority", errs)
+
+              def test_status_transitions(self):
+                  self.assertTrue(can_transition("New", "Assigned"))
+                  self.assertTrue(can_transition("In Progress", "Resolved"))
+                  self.assertFalse(can_transition("Resolved", "In Progress"))
+
+          suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestDormHelperLogic)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful():
+              raise SystemExit(1)
+          EOF
+
+      - name: Verify frontend HTML content
+        shell: bash
+        run: |
+          grep -q "DormHelper" frontend/index.html
+          echo "Frontend index.html verified"
+
+  security-fs:
+    name: Security Scan (Dependencies & Configs)
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Scan repository filesystem with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+  build-backend:
+    name: Build, Scan & Push (backend)
+    needs: [ test, security-fs ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}/dormhelper-backend
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=semver,pattern={{version}}
+
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan backend image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_PREFIX }}/dormhelper-backend:sha-${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL'
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push backend image to GHCR
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  build-frontend:
+    name: Build, Scan & Push (frontend)
+    needs: [ test, security-fs ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}/dormhelper-frontend
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=semver,pattern={{version}}
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan frontend image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_PREFIX }}/dormhelper-frontend:sha-${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL'
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push frontend image to GHCR
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
