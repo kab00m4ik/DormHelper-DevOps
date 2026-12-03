@@ -1,0 +1,4 @@
+- name: Configure DormHelper host
+  hosts: dormhelper_hosts
+  roles:
+    - common
