@@ -261,6 +261,8 @@ flowchart TB
 
 Додано запис [ADR-0003: Вибір Alpine-образів, non-root користувачів та ізольованих мереж у Docker Compose](docs/adr/adr_0003.md).
 
+---
+
 # Лабораторна робота №3: Безперервна інтеграція (CI) та контроль якості коду
 
 Мета: автоматизувати перевірку якості й безпеки коду (Quality Gates), налаштувати CI-конвеєр у GitHub Actions та організувати публікацію незмінних Docker-образів системи **DormHelper** у реєстр контейнерів GHCR.
@@ -292,3 +294,42 @@ flowchart TB
   docker compose up -d --build
   
 - Архітектурне рішення: [ADR-0004: CI/CD Pipeline, DevSecOps Scanning, and GHCR Publishing for DormHelper](docs/adr/adr_0004.md)
+
+---
+
+# Лабораторна робота №4: Інфраструктура та автоматизація (IaC: Terraform + Ansible)
+
+Мета: реалізувати декларативне описування інфраструктури за допомогою Terraform, автоматизувати конфігурацію середовища застосунку **DormHelper** через Ansible та зафіксувати результати перевірки й архітектурні рішення у репозиторії `kab00m4ik/DormHelper-DevOps`[cite: 6, 8, 9].
+
+## Стратегія розгалуження та адаптація середовища
+
+- Модель роботи: зміни розробляються у цільовій гілці (`feat/lab4-iac-terraform-ansible`), проходять локальну перевірку та інтегруються до `main` через Pull Request[cite: 5, 7, 9].
+- **Локальний fallback-сценарій (WSL2 / Ubuntu):** через відсутність активної хмарної підписки Azure та обмеження доступу до ресурсів хмарне розгортання ВМ адаптовано до відтворюваного локального контуру (`localhost`) із провайдерами `local` і `null`[cite: 5, 6].
+
+## Структура інфраструктури та автоматизації
+
+| Компонент | Шлях у репозиторії | Ключові файли та ресурси | Призначення |
+| :--- | :--- | :--- | :--- |
+| Terraform (IaC) | `terraform/` | `provider.tf`, `variables.tf`, `main.tf`, `outputs.tf`, `.gitignore`, `.terraform.lock.hcl`[cite: 1] | Провайдери `local` і `null`, генерація конфігураційних файлів/інвентарю та локальна перевірка через `local-exec` |
+| Ansible (CM) | `ansible/` | `inventory.ini`, `group_vars/all.yml`, `playbook.yml`, `roles/common/tasks/main.yml`[cite: 1] | Ідемпотентна конфігурація `localhost` (`ansible_connection=local`), створення каталогів та рендеринг конфігурації |
+| Документація (ADR) | `docs/adr/` | `adr_0004.md` | Фіксація архітектурного рішення, локального сценарію та розподілу відповідальності між Terraform і Ansible |
+
+## Артефакти та швидкий запуск
+
+- Репозиторій та гілки:
+  - Репозиторій: `kab00m4ik/DormHelper-DevOps`[cite: 6]
+  - Робоча гілка та основна гілка: `feat/lab4-iac-terraform-ansible` -> `main`[cite: 7]
+- Локальна перевірка Terraform та Ansible:
+  ```bash
+  cd terraform
+  terraform init
+  terraform validate
+  terraform plan
+  terraform apply
+
+  cd ../ansible
+  ansible-playbook --syntax-check playbook.yml
+  ansible -i inventory.ini all -m ping
+  ansible-playbook -i inventory.ini playbook.yml
+  ```
+  - Архітектурне рішення: [ADR-0005: Infrastructure as Code (Terraform) and Configuration Management (Ansible) for DormHelper](docs/adr/adr_0005.md)
