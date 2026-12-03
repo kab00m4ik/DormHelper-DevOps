@@ -273,3 +273,38 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+deploy:
+    name: Deploy to Target & Smoke Test
+    needs: lint
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy via SSH and run Smoke Test
+        uses: appleboy/ssh-action@v1.1.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT }}
+          script: |
+            set -e
+            cd "${DEPLOY_PATH:-/opt/dormhelper}"
+            echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USER }}" --password-stdin
+            docker compose pull
+            docker compose up -d
+            echo "Waiting for HTTP 200 OK..."
+            for i in $(seq 1 15); do
+              CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080/" || true)
+              if [ "$CODE" = "200" ]; then
+                echo "Smoke test passed: HTTP 200 OK"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "Smoke test failed: expected HTTP 200 OK, got $CODE"
+            exit 1
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
