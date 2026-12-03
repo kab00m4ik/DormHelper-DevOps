@@ -279,6 +279,8 @@ jobs:
     needs: [ build-backend, build-frontend ]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
