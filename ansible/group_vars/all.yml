@@ -1,0 +1,3 @@
+app_name: DormHelper
+app_dir: /tmp/dormhelper-app
+config_dir: /tmp/dormhelper-app/config
